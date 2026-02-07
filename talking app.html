@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Secure Chat v3 (Raw Audio Fix)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <style>
+        /* Mobile Specific Resets */
+        body { 
+            background-color: #111b21; 
+            color: #e9edef; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+        
+        .chat-bg {
+            background-color: #0b141a;
+            background-image: url("https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png");
+            opacity: 0.95;
+        }
+
+        .msg-bubble { 
+            max-width: 85%; 
+            min-width: 80px;
+            word-wrap: break-word; 
+            position: relative;
+            box-shadow: 0 1px 0.5px rgba(0,0,0,0.13);
+        }
+        .sent { background: #005c4b; align-self: flex-end; border-radius: 8px 0px 8px 8px; }
+        .received { background: #202c33; align-self: flex-start; border-radius: 0px 8px 8px 8px; }
+
+        /* Audio Player Styling */
+        audio {
+            height: 36px;
+            margin-top: 4px;
+            max-width: 240px;
+            filter: invert(1) hue-rotate(180deg); /* WhatsApp Style Dark Mode */
+        }
+
+        .chat-image { border-radius: 6px; margin-bottom: 4px; max-width: 100%; height: auto; }
+
+        .file-box {
+            background: rgba(0,0,0,0.2); border-radius: 6px; padding: 10px;
+            display: flex; align-items: center; gap: 10px; margin-bottom: 4px; cursor: pointer;
+        }
+
+        /* Animations */
+        .slide-up { animation: slideUp 0.3s ease-out; }
+        @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+        .pulse-red { animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        
+        .calling-ring { animation: ring 2s infinite; }
+        @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(0, 168, 132, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(0, 168, 132, 0); } 100% { box-shadow: 0 0 0 0 rgba(0, 168, 132, 0); } }
+    </style>
+</head>
+<body class="h-[100dvh] w-full flex justify-center bg-black">
+
+    <div class="w-full max-w-md h-full bg-[#111b21] flex flex-col relative shadow-2xl">
+
+        <!-- ================= INCOMING CALL MODAL ================= -->
+        <div id="incoming-call-modal" class="hidden fixed inset-0 bg-black/90 z-50 flex flex-col items-center justify-center p-4">
+            <div class="w-24 h-24 bg-[#0b141a] border-2 border-[#00a884] rounded-full flex items-center justify-center mb-6 animate-bounce shadow-[0_0_20px_#00a884]">
+                <i class="ph-fill ph-phone-incoming text-4xl text-[#00a884]"></i>
+            </div>
+            <h2 class="text-white text-2xl font-bold mb-2">Incoming Call...</h2>
+            <p class="text-[#8696a0] text-sm mb-12">Friend wants to talk</p>
+            
+            <div class="flex gap-12">
+                <!-- Reject -->
+                <button type="button" onclick="rejectIncomingCall()" class="flex flex-col items-center gap-2">
+                    <div class="w-16 h-16 bg-red-500 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition">
+                        <i class="ph-fill ph-phone-disconnect text-2xl text-white"></i>
+                    </div>
+                    <span class="text-white text-xs font-bold tracking-wide">Decline</span>
+                </button>
+
+                <!-- Accept -->
+                <button type="button" onclick="acceptIncomingCall()" class="flex flex-col items-center gap-2">
+                    <div class="w-16 h-16 bg-[#00a884] rounded-full flex items-center justify-center shadow-lg active:scale-95 transition">
+                        <i class="ph-fill ph-phone text-2xl text-white"></i>
+                    </div>
+                    <span class="text-white text-xs font-bold tracking-wide">Accept</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ================= SETUP SCREEN ================= -->
+        <div id="setup-screen" class="flex-1 flex flex-col p-4 overflow-y-auto">
+            
+            <!-- HTTPS Warning -->
+            <div id="https-warning" class="hidden bg-yellow-600/20 border border-yellow-500/50 p-3 rounded-lg mb-4 text-center">
+                <p class="text-yellow-200 text-xs">⚠️ Audio needs HTTPS for Microphone access.</p>
+            </div>
+
+            <div class="flex flex-col items-center mt-6 mb-8">
+                <div class="w-12 h-12 bg-[#00a884] rounded-full flex items-center justify-center mb-2 shadow-lg">
+                    <i class="ph-bold ph-phone-call text-2xl text-white"></i>
+                </div>
+                <h1 class="text-xl font-bold tracking-wide">Secure Chat v3</h1>
+                <p class="text-xs text-[#8696a0]">Chat + Files + Reliable Call</p>
+            </div>
+
+            <div class="bg-[#202c33] p-1 rounded-lg flex mb-6">
+                <button type="button" onclick="switchTab('host')" id="tab-host" class="flex-1 py-2 text-sm font-bold rounded-md bg-[#2a3942] text-[#00a884]">Create Room</button>
+                <button type="button" onclick="switchTab('join')" id="tab-join" class="flex-1 py-2 text-sm font-bold rounded-md text-[#8696a0]">Join Room</button>
+            </div>
+
+            <!-- HOST SECTION -->
+            <div id="host-section" class="flex-1 flex flex-col gap-4 slide-up">
+                <div class="bg-[#202c33] rounded-xl p-3 border border-[#2a3942]">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-[#00a884] text-xs font-bold uppercase">1. Copy Offer</span>
+                        <i class="ph-bold ph-copy text-[#00a884]"></i>
+                    </div>
+                    <textarea id="host-offer" readonly class="w-full h-16 bg-[#111b21] text-[#8696a0] text-xs p-2 rounded resize-none focus:outline-none font-mono" onclick="copyCode('host-offer')">Generating... (Wait 2s)</textarea>
+                </div>
+                <div class="bg-[#202c33] rounded-xl p-3 border border-[#2a3942]">
+                    <span class="text-[#00a884] text-xs font-bold uppercase mb-2 block">2. Paste Answer</span>
+                    <textarea id="host-answer" class="w-full h-16 bg-[#111b21] text-white text-xs p-2 rounded resize-none focus:outline-none font-mono placeholder-[#8696a0]"></textarea>
+                    <button type="button" onclick="hostConnect()" class="w-full mt-2 bg-[#00a884] py-3 rounded text-sm font-bold text-white shadow-lg active:scale-95 transition">CONNECT</button>
+                </div>
+            </div>
+
+            <!-- JOIN SECTION -->
+            <div id="join-section" class="hidden flex-1 flex flex-col gap-4 slide-up">
+                <div class="bg-[#202c33] rounded-xl p-3 border border-[#2a3942]">
+                    <span class="text-[#00a884] text-xs font-bold uppercase mb-2 block">1. Paste Offer</span>
+                    <textarea id="join-offer" class="w-full h-16 bg-[#111b21] text-white text-xs p-2 rounded resize-none focus:outline-none font-mono placeholder-[#8696a0]"></textarea>
+                    <button id="btn-gen-answer" type="button" onclick="joinGenerate()" class="w-full mt-2 bg-[#2a3942] py-2 rounded text-xs font-bold text-white hover:bg-[#374248]">Generate Answer</button>
+                </div>
+                <div id="join-result-box" class="hidden bg-[#202c33] rounded-xl p-3 border border-[#2a3942]">
+                    <textarea id="join-answer" readonly class="w-full h-16 bg-[#111b21] text-[#00a884] text-xs p-2 rounded resize-none focus:outline-none font-mono" onclick="copyCode('join-answer')">Generating...</textarea>
+                    <button type="button" onclick="copyCode('join-answer')" class="w-full mt-2 bg-[#00a884] py-2 rounded text-xs font-bold text-white">Copy Answer</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= CHAT SCREEN ================= -->
+        <div id="chat-screen" class="hidden w-full h-full flex flex-col bg-[#0b141a]">
+            
+            <!-- Header -->
+            <div class="bg-[#202c33] px-4 py-3 flex items-center justify-between shadow z-10">
+                <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 bg-gray-500 rounded-full flex items-center justify-center">
+                        <i class="ph-fill ph-user text-white"></i>
+                    </div>
+                    <div>
+                        <h2 class="font-bold text-[#e9edef] text-sm leading-tight">Friend</h2>
+                        <p id="status-text" class="text-[10px] text-[#00a884] leading-tight">Connected</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-4">
+                    <!-- Call Button -->
+                    <button type="button" id="btn-call" onclick="toggleCall(event)" class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[#374248] text-[#00a884] transition active:scale-90">
+                        <i id="icon-call" class="ph-fill ph-phone text-xl"></i>
+                    </button>
+                    <!-- Logout Button -->
+                    <button type="button" onclick="location.reload()" class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[#374248] transition ml-2">
+                        <i class="ph-bold ph-sign-out text-red-400 text-xl"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Call Overlay (In Call) -->
+            <div id="call-overlay" class="hidden bg-[#00a884] text-white px-4 py-1 text-xs text-center font-bold tracking-wide shadow-md flex justify-between items-center">
+                <span class="flex items-center gap-2"><div class="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div> Live Audio Call</span>
+                <span id="call-timer">00:00</span>
+            </div>
+
+            <!-- Messages Area -->
+            <div id="messages-container" class="flex-1 chat-bg p-4 overflow-y-scroll flex flex-col gap-1">
+                <div class="text-center my-4">
+                    <span class="bg-[#182229] text-[#ffd279] text-[10px] py-1 px-3 rounded shadow uppercase font-bold tracking-wide">
+                        <i class="ph-fill ph-lock-key mr-1"></i> End-to-end Encrypted
+                    </span>
+                </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div id="progress-container" class="hidden px-4 py-1 bg-[#202c33]">
+                <div class="w-full bg-[#374045] rounded-full h-1">
+                    <div id="progress-bar" class="bg-[#00a884] h-1 rounded-full" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <!-- Input Area -->
+            <div class="bg-[#202c33] p-2 flex items-end gap-2 pb-safe relative">
+                
+                <!-- Voice Recording Overlay -->
+                <div id="recording-ui" class="hidden absolute inset-0 bg-[#202c33] z-20 flex items-center px-4 gap-3">
+                    <div class="text-red-500 text-xs font-bold animate-pulse flex-1 flex items-center gap-2">
+                        <i class="ph-fill ph-microphone"></i> Recording...
+                    </div>
+                    <button type="button" onclick="cancelRecording()" class="text-[#8696a0] font-bold text-xs p-2">Cancel</button>
+                    <button type="button" onclick="stopAndSendRecording()" class="w-8 h-8 bg-[#00a884] rounded-full flex items-center justify-center shadow">
+                        <i class="ph-fill ph-paper-plane-right text-white text-sm"></i>
+                    </button>
+                </div>
+
+                <!-- Normal Input UI -->
+                <input type="file" id="file-input" class="hidden" onchange="handleFileSelect(this)">
+                <button type="button" onclick="document.getElementById('file-input').click()" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[#374248] text-[#8696a0]">
+                    <i class="ph-bold ph-paperclip text-xl"></i>
+                </button>
+
+                <div class="flex-1 bg-[#2a3942] rounded-2xl min-h-[40px] px-4 py-2 flex items-center">
+                    <input type="text" id="msg-input" placeholder="Message" class="bg-transparent w-full text-white text-sm focus:outline-none" onkeypress="handleEnter(event)">
+                </div>
+                
+                <!-- Send / Mic Toggle -->
+                <button type="button" id="btn-main-action" onclick="handleMainAction()" class="w-10 h-10 bg-[#00a884] rounded-full flex items-center justify-center shadow-lg active:scale-90 transition">
+                    <i id="icon-main-action" class="ph-fill ph-microphone text-white"></i>
+                </button>
+            </div>
+        </div>
+
+        <div id="toast" class="hidden fixed bottom-16 left-1/2 transform -translate-x-1/2 bg-[#374045] text-white px-4 py-2 rounded-full text-xs shadow-xl z-50">Copied!</div>
+
+    </div>
+
+    <script>
+        // --- Globals ---
+        const config = { 
+            iceServers: [
+                { urls: "stun:stun.l.google.com:19302" },
+                { urls: "stun:global.stun.twilio.com:3478" }
+            ],
+            iceTransportPolicy: 'all' 
+        };
+        
+        if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+            document.getElementById('https-warning').classList.remove('hidden');
+        }
+
+        const pc = new RTCPeerConnection(config);
+        let dataChannel;
+        let generationTimeout;
+        
+        // Chunked Call Globals
+        let audioContext = null;
+        let processor = null; // ScriptProcessorNode for raw audio
+        let audioInput = null;
+        let nextPlayTime = 0;
+        let callStream = null;
+
+        let incomingFileBuffer = [];
+        let incomingFileInfo = null;
+        let mediaRecorder = null; // For voice notes
+        let audioChunks = [];
+        let isRecording = false;
+        let isInCall = false;
+        let callInterval;
+        let heartbeatInterval;
+
+        // --- 1. Signaling & Setup ---
+        pc.oniceconnectionstatechange = () => {
+            if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+                showToast("Network Unstable...");
+            }
+        };
+
+        dataChannel = pc.createDataChannel("chat");
+        setupChannel(dataChannel);
+
+        function finalizeSignaling() {
+            if (generationTimeout) clearTimeout(generationTimeout);
+            if(!document.getElementById('host-section').classList.contains('hidden')) {
+                const el = document.getElementById('host-offer');
+                if (el.value.startsWith('Generating') || !el.value) el.value = btoa(JSON.stringify(pc.localDescription));
+            } else {
+                const el = document.getElementById('join-answer');
+                el.value = btoa(JSON.stringify(pc.localDescription));
+                document.getElementById('join-result-box').classList.remove('hidden');
+                document.getElementById('btn-gen-answer').innerText = "Regenerate";
+            }
+        }
+
+        pc.onicecandidate = e => { if(!e.candidate) finalizeSignaling(); };
+
+        pc.createOffer().then(d => {
+            pc.setLocalDescription(d);
+            generationTimeout = setTimeout(finalizeSignaling, 1500); 
+        });
+
+        pc.ondatachannel = e => {
+            dataChannel = e.channel;
+            setupChannel(dataChannel);
+        };
+
+        function setupChannel(channel) {
+            channel.onopen = () => {
+                document.getElementById('setup-screen').classList.add('hidden');
+                document.getElementById('chat-screen').classList.remove('hidden');
+                startHeartbeat();
+            };
+            channel.onclose = () => { 
+                showToast("Peer disconnected"); 
+                stopHeartbeat();
+                endCall();
+            };
+            channel.onmessage = handleDataMessage;
+        }
+
+        function startHeartbeat() {
+            stopHeartbeat();
+            heartbeatInterval = setInterval(() => {
+                if (dataChannel && dataChannel.readyState === 'open') safeSend({ type: 'ping' });
+            }, 2000); 
+        }
+
+        function stopHeartbeat() { if(heartbeatInterval) clearInterval(heartbeatInterval); }
+
+        function safeSend(message) {
+            if (dataChannel && dataChannel.readyState === 'open') {
+                try { dataChannel.send(JSON.stringify(message)); } catch (e) {}
+            }
+        }
+
+        // --- Helper: Float32Array <-> Base64 (Using JSON for simplicity) ---
+        // Sending raw samples avoids decoding errors because we don't use decodeAudioData
+        function bufferToBase64(float32Array) {
+            // Convert to regular array for JSON stringify - simpler than binary manipulation in JS
+            return JSON.stringify(Array.from(float32Array));
+        }
+
+        function base64ToBuffer(str) {
+            const arr = JSON.parse(str);
+            return new Float32Array(arr);
+        }
+
+        // --- Messaging & Call Data Handling ---
+        function handleDataMessage(e) {
+            try {
+                const data = JSON.parse(e.data);
+                if (data.type === 'ping') return;
+                
+                if (data.type === 'text') displayMessage(data.content, 'received', data.time);
+                else if (data.type === 'file-meta') {
+                    incomingFileInfo = data;
+                    incomingFileBuffer = [];
+                    showProgress(true);
+                }
+                else if (data.type === 'file-chunk') {
+                    incomingFileBuffer.push(data.chunk);
+                    updateProgress(data.current, data.total);
+                    if (data.current === data.total) {
+                        const blob = base64ToBlob(incomingFileBuffer.join(''), incomingFileInfo.mime);
+                        displayFile(blob, incomingFileInfo, 'received', incomingFileInfo.time);
+                        showProgress(false);
+                    }
+                }
+                // --- NEW: Raw Audio Handling ---
+                else if (data.type === 'call-raw-stream') {
+                    if (isInCall && audioContext) {
+                        const rawData = base64ToBuffer(data.data);
+                        playRawChunk(rawData);
+                    }
+                }
+                else if (data.type === 'call-status') {
+                    if (data.status === 'active') {
+                        if (!isInCall) {
+                            document.getElementById('incoming-call-modal').classList.remove('hidden');
+                            if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+                        }
+                    } else if (data.status === 'ended') {
+                        document.getElementById('incoming-call-modal').classList.add('hidden');
+                        showToast("Friend ended the call");
+                        endCall(); 
+                    }
+                }
+            } catch(err) { console.error("Message Error", err); }
+        }
+
+        // --- Raw Audio Playback Logic ---
+        function playRawChunk(float32Array) {
+            try {
+                if (!audioContext) return;
+                if (audioContext.state === 'suspended') audioContext.resume();
+
+                // Create AudioBuffer
+                const buffer = audioContext.createBuffer(1, float32Array.length, audioContext.sampleRate);
+                buffer.getChannelData(0).set(float32Array);
+
+                const source = audioContext.createBufferSource();
+                source.buffer = buffer;
+                source.connect(audioContext.destination);
+
+                // Seamless Stitching
+                const now = audioContext.currentTime;
+                if (nextPlayTime < now) nextPlayTime = now;
+                
+                source.start(nextPlayTime);
+                nextPlayTime += buffer.duration;
+            } catch(e) {
+                console.error("Play Raw Error", e);
+            }
+        }
+
+        function acceptIncomingCall() {
+            document.getElementById('incoming-call-modal').classList.add('hidden');
+            if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioContext.state === 'suspended') audioContext.resume();
+            toggleCall(null);
+        }
+
+        function rejectIncomingCall() {
+            document.getElementById('incoming-call-modal').classList.add('hidden');
+            safeSend({ type: 'call-status', status: 'ended' });
+        }
+
+        // --- Live Call Logic (RAW AUDIO MODE) ---
+        async function toggleCall(e) {
+            if(e) e.preventDefault();
+            if (!dataChannel || dataChannel.readyState !== 'open') {
+                showToast("Connection unstable! Reconnecting...");
+                return;
+            }
+
+            const btn = document.getElementById('btn-call');
+            const icon = document.getElementById('icon-call');
+            
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                alert("Call Failed: HTTPS required.");
+                return;
+            }
+
+            if (!isInCall) {
+                // START CALL
+                try {
+                    callStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    
+                    if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    if (audioContext.state === 'suspended') await audioContext.resume();
+                    nextPlayTime = audioContext.currentTime;
+
+                    // Setup ScriptProcessor for Raw Access
+                    // bufferSize 4096 is good balance for DataChannel
+                    audioInput = audioContext.createMediaStreamSource(callStream);
+                    processor = audioContext.createScriptProcessor(4096, 1, 1);
+                    
+                    // Connect graph
+                    audioInput.connect(processor);
+                    // Mute local feedback by connecting to gain(0) or just connecting to destination
+                    // ScriptProcessor MUST be connected to destination to fire events in some browsers
+                    const gainNode = audioContext.createGain();
+                    gainNode.gain.value = 0; // Mute self
+                    processor.connect(gainNode);
+                    gainNode.connect(audioContext.destination);
+
+                    processor.onaudioprocess = (e) => {
+                        if (dataChannel.readyState === 'open') {
+                            const inputData = e.inputBuffer.getChannelData(0);
+                            // Send raw float data
+                            const encoded = bufferToBase64(inputData);
+                            safeSend({ type: 'call-raw-stream', data: encoded });
+                        }
+                    };
+
+                    isInCall = true;
+                    btn.classList.add('bg-red-500', 'text-white', 'calling-ring');
+                    btn.classList.remove('text-[#00a884]');
+                    icon.classList.replace('ph-phone', 'ph-phone-disconnect');
+                    
+                    document.getElementById('call-overlay').classList.remove('hidden');
+                    startCallTimer();
+                    
+                    safeSend({ type: 'call-status', status: 'active' });
+                } catch (err) {
+                    alert("Call Failed: " + err.message);
+                }
+            } else {
+                endCall();
+                safeSend({ type: 'call-status', status: 'ended' });
+            }
+        }
+
+        function endCall() {
+            // Stop Processor
+            if (processor && audioInput) {
+                processor.disconnect();
+                audioInput.disconnect();
+                processor.onaudioprocess = null;
+            }
+            // Stop Mic
+            if (callStream) {
+                callStream.getTracks().forEach(t => t.stop());
+                callStream = null;
+            }
+            
+            isInCall = false;
+            const btn = document.getElementById('btn-call');
+            const icon = document.getElementById('icon-call');
+            if(btn && icon) {
+                btn.classList.remove('bg-red-500', 'text-white', 'calling-ring');
+                btn.classList.add('text-[#00a884]');
+                icon.classList.replace('ph-phone-disconnect', 'ph-phone');
+            }
+            document.getElementById('call-overlay').classList.add('hidden');
+            stopCallTimer();
+        }
+
+        // --- Audio Recording Logic (Voice Notes) ---
+        async function startRecording() {
+            if (!navigator.mediaDevices) { alert("Mic not supported"); return; }
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+                isRecording = true;
+                mediaRecorder.ondataavailable = event => audioChunks.push(event.data);
+                mediaRecorder.onstop = () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    sendFileRaw(audioBlob, `Voice_Note_${Date.now()}.webm`, 'audio/webm');
+                    stream.getTracks().forEach(track => track.stop());
+                };
+                mediaRecorder.start();
+                document.getElementById('recording-ui').classList.remove('hidden');
+            } catch (err) { alert("Mic Error: " + err.message); }
+        }
+
+        function stopAndSendRecording() {
+            if(mediaRecorder && isRecording) { mediaRecorder.stop(); isRecording = false; document.getElementById('recording-ui').classList.add('hidden'); resetMainButton(); }
+        }
+
+        function cancelRecording() {
+            if(mediaRecorder) { mediaRecorder.stop(); mediaRecorder.onstop = null; mediaRecorder.stream.getTracks().forEach(t => t.stop()); isRecording = false; document.getElementById('recording-ui').classList.add('hidden'); resetMainButton(); }
+        }
+
+        // --- File & Message Sending ---
+        function handleMainAction() {
+            const input = document.getElementById('msg-input');
+            if (input.value.trim() !== '') sendTextMessage();
+            else startRecording();
+        }
+
+        document.getElementById('msg-input').addEventListener('input', function() {
+            const icon = document.getElementById('icon-main-action');
+            if (this.value.trim() !== '') icon.classList.replace('ph-microphone', 'ph-paper-plane-right');
+            else icon.classList.replace('ph-paper-plane-right', 'ph-microphone');
+        });
+
+        function resetMainButton() {
+            document.getElementById('msg-input').value = '';
+            document.getElementById('icon-main-action').classList.replace('ph-paper-plane-right', 'ph-microphone');
+        }
+
+        function sendTextMessage() {
+            const input = document.getElementById('msg-input');
+            const text = input.value.trim();
+            if(!text) return;
+            const time = getCurrentTime();
+            safeSend({ type: 'text', content: text, time: time });
+            displayMessage(text, 'sent', time);
+            resetMainButton();
+        }
+
+        function sendFileRaw(blob, name, mime) {
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const base64Data = e.target.result.split(',')[1];
+                const time = getCurrentTime();
+                displayFile(blob, { name, mime, size: blob.size }, 'sent', time);
+                safeSend({ type: 'file-meta', name, mime, size: blob.size, time });
+                const CHUNK_SIZE = 16000;
+                const totalChunks = Math.ceil(base64Data.length / CHUNK_SIZE);
+                showProgress(true);
+                for (let i = 0; i < totalChunks; i++) {
+                    const chunk = base64Data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+                    safeSend({ type: 'file-chunk', chunk, current: i + 1, total: totalChunks });
+                    await new Promise(r => setTimeout(r, 5));
+                    updateProgress(i + 1, totalChunks);
+                }
+                showProgress(false);
+            };
+            reader.readAsDataURL(blob);
+        }
+
+        function handleFileSelect(input) {
+            const file = input.files[0];
+            if (!file) return;
+            if (file.size > 5 * 1024 * 1024) { alert("File too large (>5MB)"); return; }
+            sendFileRaw(file, file.name, file.type);
+            input.value = '';
+        }
+
+        // --- Utilities ---
+        function switchTab(mode) {
+            if(mode==='host'){ document.getElementById('host-section').classList.remove('hidden'); document.getElementById('join-section').classList.add('hidden'); document.getElementById('tab-host').className = "flex-1 py-2 text-sm font-bold rounded-md bg-[#2a3942] text-[#00a884]"; document.getElementById('tab-join').className = "flex-1 py-2 text-sm font-bold rounded-md text-[#8696a0]"; }
+            else { document.getElementById('host-section').classList.add('hidden'); document.getElementById('join-section').classList.remove('hidden'); document.getElementById('tab-join').className = "flex-1 py-2 text-sm font-bold rounded-md bg-[#2a3942] text-[#00a884]"; document.getElementById('tab-host').className = "flex-1 py-2 text-sm font-bold rounded-md text-[#8696a0]"; }
+        }
+        function joinGenerate() {
+            const btn = document.getElementById('btn-gen-answer');
+            btn.innerText = "Generating...";
+            try { 
+                pc.setRemoteDescription(JSON.parse(atob(document.getElementById('join-offer').value.trim()))); 
+                pc.createAnswer().then(d => {
+                    pc.setLocalDescription(d);
+                    generationTimeout = setTimeout(finalizeSignaling, 1500);
+                }); 
+            } catch(e){ showToast("Invalid Code"); btn.innerText = "Generate Answer"; }
+        }
+        function hostConnect() { try { pc.setRemoteDescription(JSON.parse(atob(document.getElementById('host-answer').value.trim()))); } catch(e){ showToast("Invalid Code"); } }
+        function displayMessage(text, type, time) {
+            const container = document.getElementById('messages-container');
+            const div = document.createElement('div');
+            div.className = `msg-bubble p-2 px-3 text-sm text-[#e9edef] mb-1 ${type} slide-up`;
+            div.innerHTML = `${escapeHtml(text)}<div class="text-[9px] text-[#8696a0] text-right mt-1 opacity-70 flex justify-end items-center gap-1">${time} ${type==='sent'?'<i class="ph-bold ph-checks text-[#53bdeb]"></i>':''}</div>`;
+            container.appendChild(div);
+            scrollToBottom();
+        }
+        function displayFile(blob, meta, type, time) {
+            const container = document.getElementById('messages-container');
+            const div = document.createElement('div');
+            div.className = `msg-bubble p-1 mb-1 ${type} slide-up`;
+            const url = URL.createObjectURL(blob);
+            let content = meta.mime.startsWith('image/') ? `<img src="${url}" class="chat-image" onclick="window.open('${url}')">` : 
+                          meta.mime.startsWith('audio/') ? `<div class="px-2 pt-2 pb-1"><div class="flex items-center gap-2 mb-1"><i class="ph-fill ph-microphone text-[#00a884] text-lg"></i><span class="text-xs text-[#8696a0]">Voice Note</span></div><audio controls src="${url}"></audio></div>` :
+                          `<a href="${url}" download="${meta.name}" class="file-box text-decoration-none"><div class="w-8 h-8 bg-[#374045] rounded flex items-center justify-center"><i class="ph-fill ph-file text-xl text-[#00a884]"></i></div><div class="flex-1 overflow-hidden"><div class="text-sm font-bold truncate text-[#e9edef]">${meta.name}</div><div class="text-[10px] text-[#8696a0] uppercase">${meta.mime.split('/')[1]||'FILE'} • ${(meta.size/1024).toFixed(1)} KB</div></div><i class="ph-bold ph-download-simple text-[#8696a0]"></i></a>`;
+            div.innerHTML = `${content}<div class="px-2 pb-1 text-[9px] text-[#8696a0] text-right mt-0 opacity-70 flex justify-end items-center gap-1">${time} ${type==='sent'?'<i class="ph-bold ph-checks text-[#53bdeb]"></i>':''}</div>`;
+            container.appendChild(div);
+            scrollToBottom();
+        }
+        function startCallTimer() { let s = 0; clearInterval(callInterval); callInterval = setInterval(() => { s++; const m = Math.floor(s/60); const sec = s%60; document.getElementById('call-timer').innerText = `${m<10?'0'+m:m}:${sec<10?'0'+sec:sec}`; }, 1000); }
+        function stopCallTimer() { clearInterval(callInterval); document.getElementById('call-timer').innerText = "00:00"; }
+        function showProgress(show) { document.getElementById('progress-container').className = show ? "px-4 py-1 bg-[#202c33]" : "hidden"; if(!show) document.getElementById('progress-bar').style.width = '0%'; }
+        function updateProgress(c, t) { document.getElementById('progress-bar').style.width = `${(c/t)*100}%`; }
+        function copyCode(id) { document.getElementById(id).select(); document.execCommand('copy'); showToast("Copied!"); }
+        function showToast(m) { const t=document.getElementById('toast'); t.innerText=m; t.classList.remove('hidden'); setTimeout(()=>t.classList.add('hidden'), 2000); }
+        function base64ToBlob(b64, type) { const bs = atob(b64); const ab = new ArrayBuffer(bs.length); const ia = new Uint8Array(ab); for(let i=0;i<bs.length;i++) ia[i]=bs.charCodeAt(i); return new Blob([ab], {type}); }
+        function getCurrentTime() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+        function scrollToBottom() { const c = document.getElementById('messages-container'); c.scrollTop = c.scrollHeight; }
+        function escapeHtml(t) { return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+        function handleEnter(e) { if(e.key === 'Enter') handleMainAction(); }
+    </script>
+</body>
+</html>
